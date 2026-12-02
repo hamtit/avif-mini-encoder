@@ -204,11 +204,15 @@ fn prepare_encode<'a>(
             return Err(Error::PlaneSize { plane: i, expected: len, actual: plane.len() });
         }
     }
-    if chroma != Chroma::Yuv444
-        && chroma != Chroma::Mono
-        && matches!(color, Some(ColorDesc { primaries: 1, transfer: 13, matrix: 0 }))
-    {
-        return Err(Error::IdentityRequires444);
+    // BT.709 primaries + sRGB transfer + identity matrix is AV1's sRGB
+    // shortcut: the sequence header then implies 4:4:4 and full range.
+    if chroma != Chroma::Mono && matches!(color, Some(ColorDesc { primaries: 1, transfer: 13, matrix: 0 })) {
+        if chroma != Chroma::Yuv444 {
+            return Err(Error::IdentityRequires444);
+        }
+        if !full_range {
+            return Err(Error::IdentityRequiresFullRange);
+        }
     }
     let mut cfg = frame_config(qindex, chroma, tune, speed);
     cfg.threads = threads.max(1);
@@ -477,6 +481,7 @@ mod tests {
             Error::PlaneSize { plane: 1, expected: 64, actual: 63 }.to_string(),
             "plane 1 has 63 bytes, expected 64"
         );
+        assert_eq!(Error::IdentityRequiresFullRange.to_string(), "identity matrix (sRGB) requires full range");
     }
 
     #[test]
@@ -491,6 +496,19 @@ mod tests {
         let srgb = Some(ColorDesc { primaries: 1, transfer: 13, matrix: 0 });
         let r = encode_av1(&[&y, &c, &c], 16, 16, Chroma::Yuv420, srgb, true, 100, Tune::Iq, 5);
         assert_eq!(r.unwrap_err(), Error::IdentityRequires444);
+    }
+
+    #[test]
+    fn rejects_identity_matrix_with_limited_range() {
+        // Used to hit a debug assertion, or in release builds to signal full
+        // range silently.
+        let y = flat(16, 16);
+        let srgb = Some(ColorDesc { primaries: 1, transfer: 13, matrix: 0 });
+        let r = encode_av1(&[&y, &y, &y], 16, 16, Chroma::Yuv444, srgb, false, 100, Tune::Iq, 5);
+        assert_eq!(r.unwrap_err(), Error::IdentityRequiresFullRange);
+        assert!(encode_av1(&[&y, &y, &y], 16, 16, Chroma::Yuv444, srgb, true, 100, Tune::Iq, 5).is_ok());
+        // Monochrome signals the range explicitly.
+        assert!(encode_av1(&[&y], 16, 16, Chroma::Mono, srgb, false, 100, Tune::Iq, 5).is_ok());
     }
 
     #[test]

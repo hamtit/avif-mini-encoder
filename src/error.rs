@@ -18,6 +18,9 @@ pub enum Error {
     PlaneSize { plane: usize, expected: usize, actual: usize },
     /// The identity matrix (sRGB) is only valid for 4:4:4.
     IdentityRequires444,
+    /// The identity matrix (sRGB) implies full range: AV1 cannot signal it
+    /// with limited range.
+    IdentityRequiresFullRange,
     /// The thread encoding the alpha plane panicked.
     AlphaEncoderPanicked,
 }
@@ -34,6 +37,7 @@ impl fmt::Display for Error {
                 write!(f, "plane {plane} has {actual} bytes, expected {expected}")
             }
             Error::IdentityRequires444 => write!(f, "identity matrix (sRGB) requires 4:4:4"),
+            Error::IdentityRequiresFullRange => write!(f, "identity matrix (sRGB) requires full range"),
             Error::AlphaEncoderPanicked => write!(f, "alpha encoder panicked"),
         }
     }
